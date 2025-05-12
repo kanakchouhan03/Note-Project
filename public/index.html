@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Notes App</title>
+</head>
+<body>
+    <h1>Notes</h1>
+    <input type="text" id="noteTitle" placeholder="Title">
+    <textarea id="noteContent" placeholder="Content"></textarea>
+    <button onclick="addNote()">Add Note</button>
+    <ul id="notesList"></ul>
+
+    <script>
+        let editingNoteId = null;
+
+    async function fetchNotes() {
+        const response = await fetch("/api/notes");
+        const notes = await response.json();
+        document.getElementById("notesList").innerHTML = notes.map(note => `
+            <li>
+                <strong>${note.title}</strong>
+                <p>${note.content}</p>
+                <button onclick="startEdit('${note._id}', '${note.title}', \`${note.content}\`)">Edit</button>
+                <button onclick="deleteNote('${note._id}')">Delete</button>
+            </li>
+        `).join('');
+    }
+
+    function startEdit(id, title, content) {
+        document.getElementById("noteTitle").value = title;
+        document.getElementById("noteContent").value = content;
+        editingNoteId = id;
+        document.querySelector("button").innerText = "Update Note";
+    }
+
+    async function addNote() {
+        const title = document.getElementById("noteTitle").value;
+        const content = document.getElementById("noteContent").value;
+
+        if (editingNoteId) {
+            // Update existing note
+            await fetch(`/api/notes/${editingNoteId}`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ title, content })
+            });
+            editingNoteId = null;
+            document.querySelector("button").innerText = "Add Note";
+        } else {
+            // Add new note
+            await fetch("/api/notes", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ title, content })
+            });
+        }
+
+        document.getElementById("noteTitle").value = '';
+        document.getElementById("noteContent").value = '';
+        fetchNotes();
+    }
+
+    async function deleteNote(id) {
+        await fetch(`/api/notes/${id}`, { method: "DELETE" });
+        fetchNotes();
+    }
+
+    fetchNotes();
+    </script>
+</body>
+</html>
+
+
+
+
+
+<!-- <!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Notes App</title>
+</head>
+<body>
+    <h1>Welcome to Notes!</h1>
+
+    <input type="text" id="noteTitle" placeholder="Enter Note Title"><br><br>
+    <textarea id="noteContent" placeholder="Enter Note Content"></textarea><br><br>
+    <button onclick="addNote()">Add Note</button><br><br>
+    <ul id="notesList"></ul>
+
+    <script>
+        async function fetchNotes() {
+            const response = await fetch("/api/notes")
+            const notes = await response.json()
+            document.getElementById("notesList").innerHTML = notes.map(note => `
+                <li>
+                    <strong>${note.title}</strong>
+                    <p>${note.content}</p>
+                    <button onclick="deleteNote('${note._id}')">Delete</button>
+                </li>
+            `).join('');
+        }
+
+        async function addNote() {
+            const title = document.getElementById('noteTitle').value
+            const content = document.getElementById('noteContent').value 
+            await fetch("/api/notes", {
+                method : "POST",
+                headers : {"Content-Type" : "application/json"},
+                body : JSON.stringify({title, content})
+            })
+            fetchNotes()
+        }
+
+        fetchNotes()
+    </script>
+</body>
+</html> -->
