@@ -23,15 +23,14 @@ router.get('/notes', async(req, res)=>{
     }
 })
 
-//Update note
-// router.put('/notes/:id', async(req, res) =>{
-//     try{
-//         const note = await Note.findByIdAndUpdate(req.params.id, req.body, {new : true})
-//         res.send(note)
-//     } catch(err){
-//         res.status(400).send(err)
-//     }
-// })
+router.put('/notes/:id', async(req, res) =>{
+    try{
+        const note = await Note.findByIdAndUpdate(req.params.id, req.body, {new : true})
+        res.send(note)
+    } catch(err){
+        res.status(400).send(err)
+    }
+})
 
 router.delete('/notes/:id', async(req, res)=>{
     try{
