@@ -3,108 +3,345 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Notes App</title>
-
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.6/dist/css/bootstrap.min.css" 
-    rel="stylesheet" 
-    integrity="sha384-4Q6Gf2aSP4eDXB8Miphtr37CMZZQ5oXLH2yaXMJ2w8e2ZtHTl7GptT4jmndRuHDT" 
-    crossorigin="anonymous">
-
-    <style>
-        #notesList li {
-            font-size: 1.2rem;       /* Increase font size */
-            margin-bottom: 1rem;     /* Add spacing between items */
-            padding: 1rem;
-            border: 1px solid #ddd;
-            border-radius: 0.5rem;
-            background-color: #f9f9f9;
-        }
-
-        #notesList li p {
-            margin-bottom: 0.5rem;
-        }
-
-        #notesList li button {
-            margin-right: 0.5rem;
-        }
-    </style>
-    
+    <meta name="color-scheme" content="light dark">
+    <title>Notify</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📝</text></svg>">
+    <link rel="stylesheet" href="/css/app.css">
 </head>
 <body>
-    <div class="container my-5 text-center">
-        <h1 class="mb-4">Welcome to Notes!</h1>
-
-        <!-- Input Row -->
-        <div class="row justify-content-center mb-3">
-            <div class="col-md-4">
-                <input type="text" id="noteTitle" placeholder="Enter Note Title" class="form-control">
+    <header class="topbar">
+        <div class="topbar-inner">
+            <a class="brand" href="/"><span class="brand-mark">✎</span>Notify</a>
+            <span class="spacer"></span>
+            <div id="guestNav" hidden>
+                <a href="/login.html" class="btn btn-ghost btn-sm">Log in</a>
+                <a href="/register.html" class="btn btn-primary btn-sm">Sign up</a>
             </div>
-            <div class="col-md-4">
-                <textarea id="noteContent" placeholder="Enter Note Content" class="form-control"></textarea>
+            <div id="userNav" class="user-chip" hidden>
+                <span class="avatar" id="avatar" aria-hidden="true"></span>
+                <span id="userName"></span>
+                <button id="logoutBtn" class="btn btn-ghost btn-sm">Log out</button>
             </div>
         </div>
+    </header>
 
-        <!-- Add Note Button -->
-        <button onclick="addNote()" class="btn btn-primary mb-4">Add Note</button>
-
-        <!-- Notes List -->
-        <div class="d-flex justify-content-center">
-            <ol id="notesList" class="text-start w-75"></ol>
+    <!-- Logged-out landing -->
+    <section id="hero" class="hero" hidden>
+        <h1>Notes that stay with you.</h1>
+        <p>Write down ideas, lists and reminders. Log in to keep them private and find them from anywhere.</p>
+        <div class="actions">
+            <a href="/register.html" class="btn btn-primary">Get started</a>
+            <a href="/login.html" class="btn btn-ghost">I have an account</a>
         </div>
-    </div>
-    
+    </section>
 
-    <script>
-        async function fetchNotes() {
-            const response = await fetch("/api/notes")
-            const notes = await response.json()
-            document.getElementById("notesList").innerHTML = notes.map(note => `
-                <li>
-                    <strong>${note.title}</strong>
-                    <p>${note.content}</p>
-                    <button onclick="deleteNote('${note._id}')" class="btn btn-primary active">
-                        Delete</button>
-                    <button onclick="updateNote('${note._id}', '${note.title}', '${note.content}')" class="btn btn-primary">
-                        Update</button>
-                </li>
-            `).join('');
+    <!-- Logged-in app -->
+    <main id="app" class="container" hidden>
+        <form id="composer" class="composer" novalidate>
+            <label class="sr-only" for="noteTitle">Title</label>
+            <input id="noteTitle" class="input title-input" placeholder="Title" maxlength="120" autocomplete="off">
+            <label class="sr-only" for="noteContent">Note</label>
+            <textarea id="noteContent" class="input" placeholder="Take a note…" maxlength="5000"></textarea>
+            <div class="composer-foot">
+                <span class="counter" id="composerCounter">Ctrl + Enter to save</span>
+                <button type="submit" class="btn btn-primary btn-sm" id="addBtn">Add note</button>
+            </div>
+        </form>
+
+        <div class="toolbar">
+            <h2>Your notes <span class="count" id="noteCount"></span></h2>
+            <label class="sr-only" for="search">Search notes</label>
+            <input id="search" type="search" class="input search" placeholder="Search notes…">
+        </div>
+
+        <div id="notesGrid" class="notes-grid" aria-live="polite"></div>
+    </main>
+
+    <div id="toast" class="toast" role="status"><span id="toastMsg"></span><button id="toastAction" hidden>Undo</button></div>
+
+    <!-- Templates: cloned + filled with textContent, so note text can never run as HTML -->
+    <template id="noteTpl">
+        <article class="note">
+            <h3></h3>
+            <p></p>
+            <div class="note-meta"></div>
+            <div class="note-actions">
+                <button class="btn btn-ghost btn-sm" data-action="edit">Edit</button>
+                <button class="btn btn-danger btn-sm" data-action="delete">Delete</button>
+            </div>
+        </article>
+    </template>
+    <template id="editTpl">
+        <article class="note editing">
+            <input class="input" name="title" maxlength="120" aria-label="Title">
+            <textarea class="input" name="content" maxlength="5000" rows="4" aria-label="Note"></textarea>
+            <div class="field-error"></div>
+            <div class="note-actions">
+                <button class="btn btn-ghost btn-sm" data-action="cancel">Cancel</button>
+                <button class="btn btn-primary btn-sm" data-action="save">Save</button>
+            </div>
+        </article>
+    </template>
+
+<script>
+(() => {
+    const $ = (id) => document.getElementById(id)
+    const LIMITS = { titleMax: 120, contentMax: 5000 }
+    const UNDO_MS = 5000
+
+    let notes = []          // single source of truth, rendered locally (no refetch after each change)
+    let editingId = null
+    let query = ''
+    const pendingDeletes = new Map() // id -> { note, index, timer }
+
+    // ---------- API ----------
+    async function api(path, { method = 'GET', body } = {}) {
+        const res = await fetch(path, {
+            method,
+            credentials: 'same-origin',
+            headers: body ? { 'Content-Type': 'application/json' } : undefined,
+            body: body ? JSON.stringify(body) : undefined,
+        })
+        if (res.status === 401) { showGuest(); throw new Error('Your session expired. Please log in again.') }
+        let data = null
+        try { data = await res.json() } catch { /* empty body */ }
+        if (!res.ok) throw new Error((data && data.message) || 'Something went wrong')
+        return data
+    }
+
+    // ---------- helpers ----------
+    const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
+    function timeAgo(iso) {
+        const diff = (new Date(iso) - Date.now()) / 1000
+        const units = [['year', 31536000], ['month', 2592000], ['week', 604800], ['day', 86400], ['hour', 3600], ['minute', 60]]
+        for (const [unit, sec] of units) if (Math.abs(diff) >= sec) return rtf.format(Math.round(diff / sec), unit)
+        return 'just now'
+    }
+
+    let toastTimer
+    function toast(msg, action) {
+        const el = $('toast'), btn = $('toastAction')
+        $('toastMsg').textContent = msg
+        btn.hidden = !action
+        btn.onclick = action ? () => { action(); el.classList.remove('show') } : null
+        el.classList.add('show')
+        clearTimeout(toastTimer)
+        toastTimer = setTimeout(() => el.classList.remove('show'), action ? UNDO_MS : 3000)
+    }
+
+    function validate(title, content) {
+        if (!title.trim()) return 'Give your note a title'
+        if (title.length > LIMITS.titleMax) return `Title is too long (max ${LIMITS.titleMax})`
+        if (content.length > LIMITS.contentMax) return `Note is too long (max ${LIMITS.contentMax})`
+        return ''
+    }
+
+    // ---------- rendering ----------
+    function render() {
+        const grid = $('notesGrid')
+        const q = query.toLowerCase()
+        const visible = notes.filter(n => !pendingDeletes.has(n._id) &&
+            (!q || n.title.toLowerCase().includes(q) || (n.content || '').toLowerCase().includes(q)))
+
+        const total = notes.length - pendingDeletes.size
+        $('noteCount').textContent = total ? `(${total})` : ''
+        grid.replaceChildren()
+
+        if (!visible.length) {
+            const empty = document.createElement('div')
+            empty.className = 'empty'
+            empty.style.gridColumn = '1 / -1'
+            const strong = document.createElement('strong')
+            strong.textContent = q ? 'No matching notes' : 'No notes yet'
+            empty.append(strong, q ? 'Try a different search.' : 'Write your first note above. It’ll show up here.')
+            grid.append(empty)
+            return
         }
 
-        async function addNote() {
-            const title = document.getElementById('noteTitle').value
-            const content = document.getElementById('noteContent').value 
-            await fetch("/api/notes", {
-                method : "POST",
-                headers : {"Content-Type" : "application/json"},
-                body : JSON.stringify({title, content})
-            })
-            fetchNotes()
+        for (const n of visible) grid.append(n._id === editingId ? editCard(n) : noteCard(n))
+    }
+
+    function noteCard(n) {
+        const el = $('noteTpl').content.firstElementChild.cloneNode(true)
+        el.dataset.id = n._id
+        el.querySelector('h3').textContent = n.title
+        el.querySelector('p').textContent = n.content || ''
+        const edited = n.updatedAt && n.createdAt && new Date(n.updatedAt) - new Date(n.createdAt) > 1000
+        const meta = el.querySelector('.note-meta')
+        meta.textContent = edited ? `Edited ${timeAgo(n.updatedAt)}` : timeAgo(n.createdAt)
+        meta.title = new Date(n.updatedAt || n.createdAt).toLocaleString()
+        return el
+    }
+
+    function editCard(n) {
+        const el = $('editTpl').content.firstElementChild.cloneNode(true)
+        el.dataset.id = n._id
+        el.querySelector('[name=title]').value = n.title
+        el.querySelector('[name=content]').value = n.content || ''
+        el.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') { editingId = null; render() }
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveEdit(el)
+        })
+        queueMicrotask(() => el.querySelector('[name=title]').focus())
+        return el
+    }
+
+    // ---------- actions ----------
+    async function addNote(e) {
+        e.preventDefault()
+        const titleEl = $('noteTitle'), contentEl = $('noteContent'), btn = $('addBtn')
+        const title = titleEl.value, content = contentEl.value
+        const err = validate(title, content)
+        if (err) { toast(err); titleEl.focus(); return }
+
+        btn.disabled = true
+        try {
+            const note = await api('/api/notes', { method: 'POST', body: { title, content } })
+            notes.unshift(note)
+            titleEl.value = contentEl.value = ''
+            updateCounter()
+            render()
+            titleEl.focus()
+        } catch (err) {
+            toast(err.message)
+        } finally {
+            btn.disabled = false
         }
+    }
 
-        async function deleteNote(id) {
-            await fetch(`api/notes/${id}`, {
-                method : "DELETE"
-            });
-            fetchNotes();
+    async function saveEdit(card) {
+        const id = card.dataset.id
+        const title = card.querySelector('[name=title]').value
+        const content = card.querySelector('[name=content]').value
+        const errBox = card.querySelector('.field-error')
+        const err = validate(title, content)
+        if (err) { errBox.textContent = err; return }
+
+        const saveBtn = card.querySelector('[data-action=save]')
+        saveBtn.disabled = true
+        try {
+            const updated = await api(`/api/notes/${id}`, { method: 'PUT', body: { title, content } })
+            notes = notes.map(n => (n._id === id ? updated : n))
+            editingId = null
+            render()
+            toast('Note updated')
+        } catch (err) {
+            errBox.textContent = err.message
+            saveBtn.disabled = false
         }
+    }
 
-        async function updateNote(id, currTitle, currContent) {
-            const newTitle = prompt("Enter new title : ", currTitle);
-            const newContent = prompt("Enter new content : ", currContent);
+    // Delete is delayed so the user can undo; the request is sent after the undo window.
+    function deleteNote(id) {
+        const timer = setTimeout(() => commitDelete(id), UNDO_MS)
+        pendingDeletes.set(id, { timer })
+        render()
+        toast('Note deleted', () => {
+            clearTimeout(timer)
+            pendingDeletes.delete(id)
+            render()
+        })
+    }
 
-            if(newTitle != null && newContent != null) {
-                await fetch(`api/notes/${id}`, {
-                    method : "PUT",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ title: newTitle, content: newContent })
-                });
-
-                fetchNotes();
+    async function commitDelete(id, { keepalive = false } = {}) {
+        const pending = pendingDeletes.get(id)
+        if (!pending) return
+        clearTimeout(pending.timer)
+        try {
+            if (keepalive) {
+                fetch(`/api/notes/${id}`, { method: 'DELETE', credentials: 'same-origin', keepalive: true })
+            } else {
+                await api(`/api/notes/${id}`, { method: 'DELETE' })
             }
+            notes = notes.filter(n => n._id !== id)
+        } catch (err) {
+            toast(`Couldn’t delete: ${err.message}`)
+        } finally {
+            pendingDeletes.delete(id)
+            if (!keepalive) render()
         }
+    }
 
-        fetchNotes();
-        
-    </script>
+    // If the page is closed during the undo window, still send the pending deletes
+    window.addEventListener('pagehide', () => {
+        for (const id of [...pendingDeletes.keys()]) commitDelete(id, { keepalive: true })
+    })
+
+    function updateCounter() {
+        const len = $('noteContent').value.length
+        const c = $('composerCounter')
+        c.textContent = len ? `${len} / ${LIMITS.contentMax}` : 'Ctrl + Enter to save'
+        c.classList.toggle('over', len > LIMITS.contentMax * 0.95)
+    }
+
+    // ---------- auth state ----------
+    function showGuest() {
+        $('guestNav').hidden = false
+        $('userNav').hidden = true
+        $('hero').hidden = false
+        $('app').hidden = true
+    }
+
+    function showUser(user) {
+        $('guestNav').hidden = true
+        $('userNav').hidden = false
+        $('userName').textContent = user.name
+        $('avatar').textContent = user.name.trim().split(/\s+/).map(p => p[0]).slice(0, 2).join('').toUpperCase()
+        $('hero').hidden = true
+        $('app').hidden = false
+    }
+
+    async function init() {
+        let user = null
+        try { user = (await api('/api/auth/me')).user } catch { /* treated as logged out */ }
+        if (!user) return showGuest()
+
+        showUser(user)
+        $('notesGrid').innerHTML = '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>'
+        try {
+            notes = await api('/api/notes')
+            render()
+        } catch (err) {
+            $('notesGrid').replaceChildren()
+            toast(err.message)
+        }
+    }
+
+    // ---------- events ----------
+    $('composer').addEventListener('submit', addNote)
+    $('composer').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) addNote(e)
+    })
+    $('noteContent').addEventListener('input', updateCounter)
+
+    let searchTimer
+    $('search').addEventListener('input', (e) => {
+        clearTimeout(searchTimer)
+        searchTimer = setTimeout(() => { query = e.target.value.trim(); render() }, 120)
+    })
+
+    // One listener for all note buttons (event delegation)
+    $('notesGrid').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-action]')
+        if (!btn) return
+        const card = btn.closest('.note')
+        const id = card.dataset.id
+        switch (btn.dataset.action) {
+            case 'edit': editingId = id; render(); break
+            case 'cancel': editingId = null; render(); break
+            case 'save': saveEdit(card); break
+            case 'delete': deleteNote(id); break
+        }
+    })
+
+    $('logoutBtn').addEventListener('click', async () => {
+        for (const id of [...pendingDeletes.keys()]) await commitDelete(id)
+        await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
+        location.replace('/login.html')
+    })
+
+    init()
+})()
+</script>
 </body>
 </html>

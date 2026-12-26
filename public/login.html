@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light dark">
+    <title>Log in · Notify</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📝</text></svg>">
+    <link rel="stylesheet" href="/css/app.css">
+    <script src="/js/validation.js" defer></script>
+</head>
+<body>
+<div class="auth-page">
+    <aside class="auth-aside" aria-hidden="true">
+        <a class="brand" href="/"><span class="brand-mark">✎</span>Notify</a>
+        <div class="paper-stack"><div class="paper"></div><div class="paper"></div></div>
+        <div>
+            <h2>Your thoughts, kept in one place.</h2>
+            <p>Capture ideas, to-dos and reminders. Private to you, available whenever you log in.</p>
+        </div>
+        <small>© Notify</small>
+    </aside>
+
+    <main class="auth-main">
+        <div class="auth-card">
+            <a class="brand" href="/"><span class="brand-mark">✎</span>Notify</a>
+            <h1>Welcome back</h1>
+            <p class="sub">Log in to see your notes.</p>
+
+            <div id="formSuccess" class="alert alert-success" role="status" hidden>Your password has been updated. Log in with your new password.</div>
+            <div id="formError" class="alert alert-error" role="alert" hidden></div>
+
+            <form id="loginForm" novalidate>
+                <div class="field">
+                    <label for="email">Email</label>
+                    <input id="email" name="email" type="email" class="input" placeholder="you@example.com"
+                           autocomplete="email" inputmode="email" maxlength="254" required autofocus>
+                    <div class="field-error" aria-live="polite"></div>
+                </div>
+
+                <div class="field">
+                    <label for="password">Password</label>
+                    <div class="input-wrap">
+                        <input id="password" name="password" type="password" class="input" placeholder="Your password"
+                               autocomplete="current-password" maxlength="128" required>
+                        <button type="button" class="toggle-pw" aria-controls="password" aria-pressed="false">Show</button>
+                    </div>
+                    <div id="capsWarning" class="caps-warning" hidden>Caps Lock is on</div>
+                    <div class="field-error" aria-live="polite"></div>
+                </div>
+
+                <div class="auth-row">
+                    <label class="check"><input type="checkbox" id="remember"> Remember me for 7 days</label>
+                    <a href="/forgot-password.html" id="forgotLink" style="font-size:.875rem">Forgot password?</a>
+                </div>
+
+                <button type="submit" id="loginBtn" class="btn btn-primary btn-block">Log in</button>
+            </form>
+
+            <p class="auth-switch">New to Notify? <a href="/register.html">Create an account</a></p>
+        </div>
+    </main>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const { email: checkEmail } = Validators
+    const ui = FormUI
+    const form = document.getElementById('loginForm')
+    const email = document.getElementById('email')
+    const password = document.getElementById('password')
+    const remember = document.getElementById('remember')
+    const btn = document.getElementById('loginBtn')
+    const formError = document.getElementById('formError')
+
+    ui.redirectIfLoggedIn()
+    ui.wirePasswordToggles()
+    ui.wireCapsLock(password, document.getElementById('capsWarning'))
+
+    // Pre-fill the last email used on this device
+    const lastEmail = localStorage.getItem('notify:lastEmail')
+    if (lastEmail) { email.value = lastEmail; password.focus() }
+
+    // Coming back from a successful password reset
+    if (new URLSearchParams(location.search).get('reset') === '1') {
+        document.getElementById('formSuccess').hidden = false
+        history.replaceState(null, '', '/login.html')
+    }
+
+    // Carry the typed email over to the forgot-password page
+    document.getElementById('forgotLink').addEventListener('click', (e) => {
+        const v = email.value.trim()
+        if (v) e.currentTarget.href = '/forgot-password.html?email=' + encodeURIComponent(v)
+    })
+
+    const validators = {
+        email: () => checkEmail(email.value),
+        password: () => (password.value ? '' : 'Password is required'),
+    }
+    const inputs = { email, password }
+
+    // Validate a field once the user leaves it; afterwards re-check while typing
+    for (const [key, input] of Object.entries(inputs)) {
+        input.addEventListener('blur', () => { if (input.value) { input.dataset.touched = '1'; ui.setError(input, validators[key]()) } })
+        input.addEventListener('input', () => {
+            formError.hidden = true
+            if (input.dataset.touched) ui.setError(input, validators[key]())
+        })
+    }
+
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault()
+        formError.hidden = true
+        document.getElementById('formSuccess').hidden = true
+
+        let firstInvalid = null
+        for (const [key, input] of Object.entries(inputs)) {
+            input.dataset.touched = '1'
+            const msg = validators[key]()
+            ui.setError(input, msg)
+            if (msg && !firstInvalid) firstInvalid = input
+        }
+        if (firstInvalid) return firstInvalid.focus()
+
+        ui.setLoading(btn, true, 'Logging in…')
+        try {
+            const { res, data } = await ui.postJSON('/api/auth/login', {
+                email: email.value.trim(),
+                password: password.value,
+                remember: remember.checked,
+            })
+            if (res.ok) {
+                localStorage.setItem('notify:lastEmail', email.value.trim().toLowerCase())
+                location.replace('/')
+                return
+            }
+            formError.textContent = res.status === 429
+                ? 'Too many attempts. Please wait a few minutes and try again.'
+                : data.message || 'Login failed. Please try again.'
+            formError.hidden = false
+            password.value = ''
+            password.focus()
+        } catch {
+            formError.textContent = 'Could not reach the server. Check your connection.'
+            formError.hidden = false
+        } finally {
+            ui.setLoading(btn, false)
+        }
+    })
+})
+</script>
+</body>
+</html>
